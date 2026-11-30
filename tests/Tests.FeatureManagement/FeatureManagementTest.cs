@@ -465,6 +465,53 @@ namespace Tests.FeatureManagement
         }
 
         [Fact]
+        public async Task DoesNotCacheDefinitionParsedBeforeReload()
+        {
+            const string enabledKey = "feature_management:feature_flags:0:enabled";
+
+            var configurationProvider = new BlockingConfigurationProvider(new Dictionary<string, string>
+            {
+                ["feature_management:feature_flags:0:id"] = "FeatureA",
+                [enabledKey] = bool.TrueString,
+                ["feature_management:feature_flags:1:id"] = "FeatureB",
+                ["feature_management:feature_flags:1:enabled"] = bool.TrueString
+            });
+            var configuration = new ConfigurationRoot(new IConfigurationProvider[] { configurationProvider });
+
+            using var provider = new ConfigurationFeatureDefinitionProvider(configuration);
+
+            //
+            // Start parsing FeatureA and pause it right after it reads enabled = true.
+            configurationProvider.BlockNextRead(enabledKey);
+
+            Task<FeatureDefinition> parseBeforeReload = Task.Run(() => provider.GetFeatureDefinitionAsync("FeatureA"));
+
+            Assert.True(configurationProvider.ReadBlocked.Wait(TimeSpan.FromSeconds(10)));
+
+            //
+            // Disable FeatureA and reload. Getting FeatureB picks up the reload.
+            configuration[enabledKey] = bool.FalseString;
+            configuration.Reload();
+
+            Assert.Equal(FeatureStatus.Conditional, (await provider.GetFeatureDefinitionAsync("FeatureB")).Status);
+
+            configurationProvider.ResumeRead.Set();
+
+            Assert.Equal(FeatureStatus.Conditional, (await parseBeforeReload).Status);
+
+            Assert.Equal(FeatureStatus.Disabled, (await provider.GetFeatureDefinitionAsync("FeatureA")).Status);
+
+            var definitions = new List<FeatureDefinition>();
+
+            await foreach (FeatureDefinition definition in provider.GetAllFeatureDefinitionsAsync())
+            {
+                definitions.Add(definition);
+            }
+
+            Assert.Equal(FeatureStatus.Disabled, definitions.Single(definition => definition.Name == "FeatureA").Status);
+        }
+
+        [Fact]
         public async Task CustomMergingDoesNotInheritEarlierAlwaysOnValue()
         {
             IConfiguration configuration = new ConfigurationBuilder()
