@@ -19,5 +19,10 @@ namespace Microsoft.FeatureManagement
         /// The configuration of the variant.
         /// </summary>
         public IConfigurationSection Configuration { get; set; }
+
+        /// <summary>
+        /// An in-memory configuration object for the variant.
+        /// </summary>
+        public object ConfigurationObject { get; set; }
     }
 }

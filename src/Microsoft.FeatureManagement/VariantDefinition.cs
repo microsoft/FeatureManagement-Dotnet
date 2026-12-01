@@ -22,6 +22,11 @@ namespace Microsoft.FeatureManagement
         public IConfigurationSection ConfigurationValue { get; set; }
 
         /// <summary>
+        /// An in-memory configuration object for the variant.
+        /// </summary>
+        public object ConfigurationObject { get; set; }
+
+        /// <summary>
         /// Overrides the state of the feature if this variant has been assigned.
         /// </summary>
         public StatusOverride StatusOverride { get; set; } = StatusOverride.None;
