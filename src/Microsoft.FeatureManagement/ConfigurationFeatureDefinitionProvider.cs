@@ -21,12 +21,10 @@ namespace Microsoft.FeatureManagement
     {
         private readonly IConfiguration _configuration;
         private readonly ConfigurationFeatureDefinitionProviderOptions _options;
-        private IEnumerable<FeatureDefinitionSectionsBySource> _featureDefinitionSources;
-        private readonly ConcurrentDictionary<string, Task<FeatureDefinition>> _definitions;
+        private FeatureDefinitionCache _cache;
         private IDisposable _changeSubscription;
         private int _stale = 0;
         private int _initialized = 0;
-        private readonly Func<string, Task<FeatureDefinition>> _getFeatureDefinitionFunc;
 
         const string ParseValueErrorString = "Invalid setting '{0}' with value '{1}' for feature '{2}'.";
 
@@ -43,6 +41,37 @@ namespace Microsoft.FeatureManagement
             public IEnumerable<IConfigurationSection> DotnetSections { get; }
 
             public IEnumerable<IConfigurationSection> MicrosoftSections { get; }
+        }
+
+        //
+        // Feature definition sections from one version of the configuration, and the definitions parsed from them.
+        // On reload, a new cache is created instead of clearing the current one. A parse that started before the reload
+        // then adds its result to the old cache, which is no longer used.
+        private sealed class FeatureDefinitionCache
+        {
+            private readonly ConcurrentDictionary<string, Task<FeatureDefinition>> _definitions;
+            private readonly Func<string, Task<FeatureDefinition>> _getFeatureDefinitionFunc;
+
+            public FeatureDefinitionCache(
+                IEnumerable<FeatureDefinitionSectionsBySource> featureDefinitionSources,
+                Func<string, IEnumerable<FeatureDefinitionSectionsBySource>, FeatureDefinition> getFeatureDefinition)
+            {
+                FeatureDefinitionSources = featureDefinitionSources;
+
+                _definitions = new ConcurrentDictionary<string, Task<FeatureDefinition>>();
+
+                _getFeatureDefinitionFunc = (featureName) =>
+                {
+                    return Task.FromResult(getFeatureDefinition(featureName, featureDefinitionSources));
+                };
+            }
+
+            public IEnumerable<FeatureDefinitionSectionsBySource> FeatureDefinitionSources { get; }
+
+            public Task<FeatureDefinition> GetFeatureDefinitionAsync(string featureName)
+            {
+                return _definitions.GetOrAdd(featureName, _getFeatureDefinitionFunc);
+            }
         }
 
         /// <summary>
@@ -64,16 +93,10 @@ namespace Microsoft.FeatureManagement
         {
             _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
             _options = options ?? new ConfigurationFeatureDefinitionProviderOptions();
-            _definitions = new ConcurrentDictionary<string, Task<FeatureDefinition>>();
 
             _changeSubscription = ChangeToken.OnChange(
                 () => _configuration.GetReloadToken(),
                 () => _stale = 1);
-
-            _getFeatureDefinitionFunc = (featureName) =>
-            {
-                return Task.FromResult(GetFeatureDefinition(featureName));
-            };
         }
 
         /// <summary>
@@ -117,12 +140,10 @@ namespace Microsoft.FeatureManagement
 
             if (Interlocked.Exchange(ref _stale, 0) != 0)
             {
-                LoadFeatureDefinitionSections();
-
-                _definitions.Clear();
+                _cache = new FeatureDefinitionCache(LoadFeatureDefinitionSections(), GetFeatureDefinition);
             }
 
-            return _definitions.GetOrAdd(featureName, _getFeatureDefinitionFunc);
+            return _cache.GetFeatureDefinitionAsync(featureName);
         }
 
         /// <summary>
@@ -140,16 +161,18 @@ namespace Microsoft.FeatureManagement
 
             if (Interlocked.Exchange(ref _stale, 0) != 0)
             {
-                LoadFeatureDefinitionSections();
-
-                _definitions.Clear();
+                _cache = new FeatureDefinitionCache(LoadFeatureDefinitionSections(), GetFeatureDefinition);
             }
+
+            //
+            // Use one cache for the whole enumeration, even if a reload happens in between.
+            FeatureDefinitionCache cache = _cache;
 
             HashSet<string> processedFeatureNames = _options.CustomConfigurationMergingEnabled
                 ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
                 : null;
 
-            foreach (FeatureDefinitionSectionsBySource source in _featureDefinitionSources)
+            foreach (FeatureDefinitionSectionsBySource source in cache.FeatureDefinitionSources)
             {
                 IEnumerable<string> featureNames = source.MicrosoftSections
                     .Select(section => section[MicrosoftFeatureManagementFields.Id])
@@ -163,7 +186,7 @@ namespace Microsoft.FeatureManagement
                         continue;
                     }
 
-                    FeatureDefinition definition = _definitions.GetOrAdd(featureName, _getFeatureDefinitionFunc).Result;
+                    FeatureDefinition definition = cache.GetFeatureDefinitionAsync(featureName).Result;
 
                     if (definition != null)
                     {
@@ -177,13 +200,13 @@ namespace Microsoft.FeatureManagement
         {
             if (_initialized == 0)
             {
-                LoadFeatureDefinitionSections();
+                _cache = new FeatureDefinitionCache(LoadFeatureDefinitionSections(), GetFeatureDefinition);
 
                 _initialized = 1;
             }
         }
 
-        private void LoadFeatureDefinitionSections()
+        private IEnumerable<FeatureDefinitionSectionsBySource> LoadFeatureDefinitionSections()
         {
             //
             // Determine root fallback from the full configuration, not from individual providers.
@@ -194,20 +217,19 @@ namespace Microsoft.FeatureManagement
 
             if (!_options.CustomConfigurationMergingEnabled)
             {
-                _featureDefinitionSources = new[] { GetFeatureDefinitionSections(_configuration, useRootConfiguration) };
-                return;
+                return new[] { GetFeatureDefinitionSections(_configuration, useRootConfiguration) };
             }
 
             var featureDefinitionSources = new List<FeatureDefinitionSectionsBySource>();
 
             FindFeatureDefinitionSources(_configuration, useRootConfiguration, featureDefinitionSources);
 
-            _featureDefinitionSources = featureDefinitionSources;
+            return featureDefinitionSources;
         }
 
-        private FeatureDefinition GetFeatureDefinition(string featureName)
+        private FeatureDefinition GetFeatureDefinition(string featureName, IEnumerable<FeatureDefinitionSectionsBySource> featureDefinitionSources)
         {
-            foreach (FeatureDefinitionSectionsBySource source in _featureDefinitionSources)
+            foreach (FeatureDefinitionSectionsBySource source in featureDefinitionSources)
             {
                 FeatureDefinition definition = GetMicrosoftSchemaFeatureDefinition(featureName, source.MicrosoftSections) ??
                     GetDotnetSchemaFeatureDefinition(featureName, source.DotnetSections);
