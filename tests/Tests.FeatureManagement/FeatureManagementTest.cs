@@ -2482,6 +2482,25 @@ namespace Tests.FeatureManagement
     public class FeatureManagementVariantTest
     {
         [Fact]
+        public async Task CustomProviderPassesObjectToVariant()
+        {
+            var value = new object();
+            var definition = new FeatureDefinition
+            {
+                Name = "Feature",
+                Status = FeatureStatus.Disabled,
+                Allocation = new Allocation { DefaultWhenDisabled = "Variant" },
+                Variants = new[] { new VariantDefinition { Name = "Variant", ConfigurationObject = value } }
+            };
+            var manager = new FeatureManager(new InMemoryFeatureDefinitionProvider(new[] { definition }));
+
+            Variant variant = await manager.GetVariantAsync("Feature");
+
+            Assert.Same(value, variant.ConfigurationObject);
+            Assert.Null(variant.Configuration);
+        }
+
+        [Fact]
         public async Task UsesVariants()
         {
             IConfiguration config = new ConfigurationBuilder().AddJsonFile("appsettings.json").Build();
@@ -2526,6 +2545,7 @@ namespace Tests.FeatureManagement
             variant = await featureManager.GetVariantAsync(Features.VariantFeatureDefaultEnabled, cancellationToken);
 
             Assert.Equal("Medium", variant.Name);
+            Assert.Null(variant.ConfigurationObject);
             Assert.Equal("450px", variant.Configuration["Size"]);
             Assert.True(await featureManager.IsEnabledAsync(Features.VariantFeatureDefaultEnabled, cancellationToken));
 

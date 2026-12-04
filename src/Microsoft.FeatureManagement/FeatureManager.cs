@@ -842,7 +842,7 @@ namespace Microsoft.FeatureManagement
         {
             IConfigurationSection variantConfiguration = null;
 
-            if (variantDefinition.ConfigurationValue.Exists())
+            if (variantDefinition.ConfigurationValue?.Exists() == true)
             {
                 variantConfiguration = variantDefinition.ConfigurationValue;
             }
@@ -850,7 +850,8 @@ namespace Microsoft.FeatureManagement
             return new Variant()
             {
                 Name = variantDefinition.Name,
-                Configuration = variantConfiguration
+                Configuration = variantConfiguration,
+                ConfigurationObject = variantDefinition.ConfigurationObject
             };
         }
     }
