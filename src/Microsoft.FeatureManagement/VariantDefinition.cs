@@ -24,6 +24,11 @@ namespace Microsoft.FeatureManagement
         /// <summary>
         /// An in-memory configuration object for the variant.
         /// </summary>
+        /// <remarks>
+        /// This property is for custom <see cref="IFeatureDefinitionProvider"/> implementations that do not read feature flags from <see cref="IConfiguration"/>. 
+        /// These providers can set this property directly instead of building an <see cref="IConfigurationSection"/> for <see cref="ConfigurationValue"/>.
+        /// <see cref="ConfigurationFeatureDefinitionProvider"/> does not set this property.
+        /// </remarks>
         public object ConfigurationObject { get; set; }
 
         /// <summary>
